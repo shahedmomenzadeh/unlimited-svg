@@ -1,7 +1,9 @@
-"""Shared model loading, preprocessing, and fast streaming inference for baidu/Unlimited-SVG."""
+"""Shared model loading, hardware detection, and fast streaming inference for baidu/Unlimited-SVG."""
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import json
 import math
 import os
@@ -59,6 +61,62 @@ _ST_DTYPE_MAP = {
 _CUDA_GRAPH_BUCKETS = (2048, 4096, 8192)
 
 
+def detect_hardware() -> dict:
+    """Inspect system RAM, GPU VRAM, CUDA/MPS availability, and bitsandbytes support."""
+    ram_total_gib = 0.0
+    ram_avail_gib = 0.0
+    try:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        ram_total_gib = round(vm.total / (1024**3), 2)
+        ram_avail_gib = round(vm.available / (1024**3), 2)
+    except Exception:
+        pass
+
+    has_cuda = bool(torch.cuda.is_available())
+    gpu_name = None
+    vram_total_gib = 0.0
+    vram_free_gib = 0.0
+    if has_cuda:
+        try:
+            gpu_name = torch.cuda.get_device_name(0)
+            free_b, total_b = torch.cuda.mem_get_info(0)
+            vram_free_gib = round(free_b / (1024**3), 2)
+            vram_total_gib = round(total_b / (1024**3), 2)
+        except Exception:
+            has_cuda = False
+
+    has_mps = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+    has_bnb = importlib.util.find_spec("bitsandbytes") is not None
+
+    return {
+        "ram_total_gib": ram_total_gib,
+        "ram_avail_gib": ram_avail_gib,
+        "has_cuda": has_cuda,
+        "gpu_name": gpu_name,
+        "vram_total_gib": vram_total_gib,
+        "vram_free_gib": vram_free_gib,
+        "has_mps": has_mps,
+        "has_bnb": has_bnb,
+    }
+
+
+@contextlib.contextmanager
+def _redirect_cuda_to(device: torch.device):
+    """Redirect Tensor.cuda() to device when running on CPU or MPS so upstream
+    modeling_unlimitedsvg.py's hardcoded .cuda() call works on non-CUDA hardware."""
+    if device.type == "cuda":
+        yield
+        return
+    orig_cuda = torch.Tensor.cuda
+    torch.Tensor.cuda = lambda self, *args, **kwargs: self.to(device)  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        torch.Tensor.cuda = orig_cuda  # type: ignore[method-assign]
+
+
 class _CancelCriteria(StoppingCriteria):
     """Stops token generation promptly when a threading.Event is set."""
 
@@ -70,13 +128,13 @@ class _CancelCriteria(StoppingCriteria):
 
 
 class StackedInt8MoE(nn.Module):
-    """Fast GPU MoE layer storing 64 routed experts as stacked per-channel INT8 tensors.
+    """Fast MoE layer storing 64 routed experts as stacked per-channel INT8 tensors.
 
-    Eliminates the 64-expert Python loop and per-layer CPU-GPU sync in DeepseekV2MoE,
-    and fuses gate+up projections for both routed and shared experts.
+    Works uniformly on CUDA, Apple MPS, and CPU: eliminates the 64-expert Python loop
+    and per-layer CPU-GPU sync in DeepseekV2MoE, and fuses gate+up projections.
     """
 
-    def __init__(self, orig_moe: nn.Module):
+    def __init__(self, orig_moe: nn.Module, device: str | torch.device = "cuda", compute_dtype: torch.dtype = torch.bfloat16):
         super().__init__()
         self.num_experts_per_tok = orig_moe.num_experts_per_tok
         self.n_experts = len(orig_moe.experts)
@@ -84,10 +142,10 @@ class StackedInt8MoE(nn.Module):
         self.shared_experts = orig_moe.shared_experts
         inter = orig_moe.config.moe_intermediate_size
         hidden = orig_moe.config.hidden_size
-        self.register_buffer("gu_w", torch.empty((self.n_experts, 2 * inter, hidden), dtype=torch.int8, device="cuda"))
-        self.register_buffer("gu_s", torch.empty((self.n_experts, 2 * inter, 1), dtype=torch.bfloat16, device="cuda"))
-        self.register_buffer("d_w", torch.empty((self.n_experts, hidden, inter), dtype=torch.int8, device="cuda"))
-        self.register_buffer("d_s", torch.empty((self.n_experts, hidden, 1), dtype=torch.bfloat16, device="cuda"))
+        self.register_buffer("gu_w", torch.empty((self.n_experts, 2 * inter, hidden), dtype=torch.int8, device=device))
+        self.register_buffer("gu_s", torch.empty((self.n_experts, 2 * inter, 1), dtype=compute_dtype, device=device))
+        self.register_buffer("d_w", torch.empty((self.n_experts, hidden, inter), dtype=torch.int8, device=device))
+        self.register_buffer("d_s", torch.empty((self.n_experts, hidden, 1), dtype=compute_dtype, device=device))
         self.shared_gu: torch.Tensor | None = None
 
     def fuse_shared(self) -> None:
@@ -101,15 +159,16 @@ class StackedInt8MoE(nn.Module):
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         identity = hidden_states
         orig_shape = hidden_states.shape
+        compute_dtype = self.gu_s.dtype
         topk_idx, topk_weight, _ = self.gate(hidden_states)
         x = hidden_states.view(-1, orig_shape[-1])
         if x.shape[0] == 1:
             ids = topk_idx[0]
-            w_gu = self.gu_w[ids].to(torch.bfloat16).mul_(self.gu_s[ids])
+            w_gu = self.gu_w[ids].to(compute_dtype).mul_(self.gu_s[ids])
             gu = torch.matmul(w_gu, x.T).squeeze(-1)
             gate, up = gu.chunk(2, dim=-1)
             h = F.silu(gate).mul_(up)
-            w_d = self.d_w[ids].to(torch.bfloat16).mul_(self.d_s[ids])
+            w_d = self.d_w[ids].to(compute_dtype).mul_(self.d_s[ids])
             out = torch.bmm(w_d, h.unsqueeze(-1)).squeeze(-1)
             y = (out.to(topk_weight.dtype) * topk_weight[0].unsqueeze(-1)).sum(dim=0, keepdim=True)
             y = y.to(x.dtype).view(*orig_shape)
@@ -126,11 +185,11 @@ class StackedInt8MoE(nn.Module):
             for eid, cnt in zip(unique_ids.tolist(), counts.tolist()):
                 idx_slice = sorted_tok[offset : offset + cnt]
                 tok_x = x[idx_slice]
-                w_gu = self.gu_w[eid].to(torch.bfloat16) * self.gu_s[eid]
+                w_gu = self.gu_w[eid].to(compute_dtype) * self.gu_s[eid]
                 gu = F.linear(tok_x, w_gu)
                 g, u = gu.chunk(2, dim=-1)
                 h = F.silu(g) * u
-                w_d = self.d_w[eid].to(torch.bfloat16) * self.d_s[eid]
+                w_d = self.d_w[eid].to(compute_dtype) * self.d_s[eid]
                 out_buf[offset : offset + cnt] = F.linear(h, w_d)
                 offset += cnt
             unsorted = torch.empty_like(out_buf)
@@ -148,10 +207,10 @@ class StackedInt8MoE(nn.Module):
         return y
 
 
-def _quantize_int8_rowwise(t_gpu: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    scale = (t_gpu.abs().amax(dim=-1, keepdim=True) / 127.0).clamp(min=1e-8)
-    q = torch.round(t_gpu / scale).clamp(-127, 127).to(torch.int8)
-    return q, scale.to(torch.bfloat16)
+def _quantize_int8_rowwise(t: torch.Tensor, scale_dtype: torch.dtype = torch.bfloat16) -> tuple[torch.Tensor, torch.Tensor]:
+    scale = (t.float().abs().amax(dim=-1, keepdim=True) / 127.0).clamp(min=1e-8)
+    q = torch.round(t.float() / scale).clamp(-127, 127).to(torch.int8)
+    return q, scale.to(scale_dtype)
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -183,20 +242,40 @@ def prepare_image_file(src_path: str | Path, dst_path: str | Path) -> Path:
     return dst
 
 
-def resolve_mode(requested: str | None = None) -> str:
-    """Choose precision/offload mode based on env var and available GPU VRAM."""
+def resolve_mode(requested: str | None = None, hw: dict | None = None) -> str:
+    """Choose precision/offload/device mode based on env var and detected RAM/VRAM."""
     mode = (requested or os.environ.get("UNLIMITED_SVG_MODE", "auto")).strip().lower()
+    if mode == "cpu":
+        return "cpu-int8"
     if mode != "auto":
         return mode
-    if not torch.cuda.is_available():
-        return "cpu"
-    free_bytes, _ = torch.cuda.mem_get_info()
-    free_gib = free_bytes / (1024**3)
-    if free_gib >= 5.0:
-        return "fast-int8"
-    if free_gib >= 3.5:
-        return "4bit"
-    return "bf16-offload"
+
+    hw = hw if hw is not None else detect_hardware()
+    if hw["has_cuda"]:
+        free_vram = hw["vram_free_gib"]
+        ram_avail = hw["ram_avail_gib"]
+        if free_vram >= 5.0:
+            return "fast-int8"
+        if free_vram >= 3.5 and hw["has_bnb"]:
+            return "4bit"
+        if free_vram >= 2.5 and (ram_avail == 0.0 or ram_avail >= 7.0):
+            return "bf16-offload"
+        return "cpu-int8"
+
+    if hw["has_mps"] and (hw["ram_avail_gib"] == 0.0 or hw["ram_avail_gib"] >= 6.0):
+        return "mps-int8"
+
+    return "cpu-int8"
+
+
+def _device_and_dtype_for_mode(mode: str, hw: dict) -> tuple[str, torch.dtype]:
+    if mode in ("cpu-int8", "cpu", "cpu-fp32"):
+        return "cpu", torch.float32
+    if mode == "mps-int8":
+        return ("mps" if hw.get("has_mps") else "cpu"), torch.float16
+    if hw.get("has_cuda"):
+        return "cuda", torch.bfloat16
+    return "cpu", torch.float32
 
 
 class UnlimitedSVGEngine:
@@ -204,10 +283,10 @@ class UnlimitedSVGEngine:
 
     def __init__(self, model_id: str = MODEL_ID, mode: str | None = None):
         self.model_id = model_id
+        self.hardware = detect_hardware()
         self.requested_mode = mode or os.environ.get("UNLIMITED_SVG_MODE", "auto")
-        self.active_mode = resolve_mode(self.requested_mode)
-        self.device = "cuda" if (self.active_mode != "cpu" and torch.cuda.is_available()) else "cpu"
-        self.dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
+        self.active_mode = resolve_mode(self.requested_mode, self.hardware)
+        self.device, self.dtype = _device_and_dtype_for_mode(self.active_mode, self.hardware)
 
         self.tokenizer = None
         self.model = None
@@ -219,8 +298,9 @@ class UnlimitedSVGEngine:
         self.ready = False
         self.load_error: str | None = None
 
-        # Fast-decode state (used in fast-int8 mode)
+        # Fast-decode state (used in fast-int8 / mps-int8 / cpu-int8 modes)
         self._fast_decode = False
+        self._use_cuda_graphs = False
         self._cos_table: torch.Tensor | None = None
         self._sin_table: torch.Tensor | None = None
         self._k_cache: torch.Tensor | None = None
@@ -235,8 +315,10 @@ class UnlimitedSVGEngine:
     def device_label(self) -> str:
         if not self.ready:
             return "loading…"
-        if self.device != "cuda":
-            return "CPU"
+        if self.device == "cpu":
+            return f"CPU · {self.active_mode}"
+        if self.device == "mps":
+            return f"Apple MPS · {self.active_mode}"
         gpu_name = torch.cuda.get_device_name(0)
         short = gpu_name.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "")
         return f"{short} · {self.active_mode}"
@@ -244,7 +326,13 @@ class UnlimitedSVGEngine:
     def load(self) -> None:
         """Download (if needed) and load tokenizer + model into memory."""
         t0 = time.perf_counter()
-        print(f"[startup] loading {self.model_id} (mode={self.active_mode})", flush=True)
+        hw = self.hardware
+        print(
+            f"[startup] hw: ram={hw['ram_avail_gib']}/{hw['ram_total_gib']} GiB, "
+            f"cuda={hw['has_cuda']} ({hw['gpu_name']}, free={hw['vram_free_gib']}/{hw['vram_total_gib']} GiB), "
+            f"mps={hw['has_mps']}, bnb={hw['has_bnb']} -> mode={self.active_mode}",
+            flush=True,
+        )
         model_path = snapshot_download(self.model_id)
         self.tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
         self.config = AutoConfig.from_pretrained(model_path, trust_remote_code=True)
@@ -257,7 +345,8 @@ class UnlimitedSVGEngine:
                     needs_state_dict_trick = True
         self._install_safetensors_compat()
 
-        self.model = self._load_model(model_path, weights, needs_state_dict_trick)
+        self.model = self._load_model(weights, model_path, needs_state_dict_trick)
+        self.device, self.dtype = _device_and_dtype_for_mode(self.active_mode, self.hardware)
 
         module = sys.modules[type(self.model).__module__]
         self.format_messages = module.format_messages
@@ -347,13 +436,20 @@ class UnlimitedSVGEngine:
             if isinstance(mod, attn_cls) and hasattr(mod, "_old_forward"):
                 mod._old_forward = types.MethodType(_chunked_attention_forward, mod)
 
-    def _load_fast_int8(self, model_path: str, weights: list[Path]):
-        """Stream safetensors directly to GPU (<0.5 GB peak CPU RAM), quantize MoE experts to
-        stacked per-channel INT8, swap to LlamaSdpaAttention, and fuse QKV/shared projections."""
+    def _load_fast_int8(
+        self,
+        weights: list[Path],
+        target_device: str,
+        compute_dtype: torch.dtype,
+        use_cuda_graphs: bool,
+    ):
+        """Stream safetensors directly to target_device (<0.5 GB peak CPU RAM overhead),
+        quantize MoE experts to stacked per-channel INT8, swap to LlamaSdpaAttention,
+        and fuse QKV/shared projections."""
         config = self.config
         config._attn_implementation = "eager"
         with init_empty_weights():
-            model = AutoModel.from_config(config, trust_remote_code=True, torch_dtype=torch.bfloat16)
+            model = AutoModel.from_config(config, trust_remote_code=True, torch_dtype=compute_dtype)
 
         for i, layer in enumerate(model.model.layers):
             layer.self_attn = LlamaSdpaAttention(config=config, layer_idx=i)
@@ -361,7 +457,7 @@ class UnlimitedSVGEngine:
         moe_layers: dict[int, StackedInt8MoE] = {}
         for i, layer in enumerate(model.model.layers):
             if hasattr(layer.mlp, "experts"):
-                layer.mlp = StackedInt8MoE(layer.mlp)
+                layer.mlp = StackedInt8MoE(layer.mlp, device=target_device, compute_dtype=compute_dtype)
                 moe_layers[i] = layer.mlp
 
         for shard_path in weights:
@@ -381,8 +477,8 @@ class UnlimitedSVGEngine:
                         parts = name.split(".")
                         layer_idx, exp_idx, proj = int(parts[2]), int(parts[5]), parts[6]
                         moe = moe_layers[layer_idx]
-                        t_gpu = t.to(device="cuda", dtype=torch.bfloat16)
-                        q, s = _quantize_int8_rowwise(t_gpu)
+                        t_dev = t.to(device=target_device, dtype=compute_dtype)
+                        q, s = _quantize_int8_rowwise(t_dev, scale_dtype=compute_dtype)
                         inter = moe.gu_w.shape[1] // 2
                         if proj == "gate_proj":
                             moe.gu_w[exp_idx, :inter] = q
@@ -400,28 +496,28 @@ class UnlimitedSVGEngine:
                     for p in parts[:-1]:
                         mod = getattr(mod, p)
                     attr = parts[-1]
-                    t_gpu = t.to(device="cuda", dtype=torch.bfloat16 if t.is_floating_point() else t.dtype)
+                    t_dev = t.to(device=target_device, dtype=compute_dtype if t.is_floating_point() else t.dtype)
                     if attr in mod._parameters:
-                        mod._parameters[attr] = nn.Parameter(t_gpu, requires_grad=False)
+                        mod._parameters[attr] = nn.Parameter(t_dev, requires_grad=False)
                     elif attr in mod._buffers:
-                        mod._buffers[attr] = t_gpu
+                        mod._buffers[attr] = t_dev
                     else:
-                        setattr(mod, attr, nn.Parameter(t_gpu, requires_grad=False))
+                        setattr(mod, attr, nn.Parameter(t_dev, requires_grad=False))
 
         # Materialize any non-checkpoint buffers (e.g. vision position_ids, rotary inv_freq)
         for name, buf in list(model.named_buffers()):
-            if buf.device.type != "cuda":
+            if buf.device.type != target_device:
                 parts = name.split(".")
                 mod = model
                 for p in parts[:-1]:
                     mod = getattr(mod, p)
                 if buf.device.type == "meta":
                     if parts[-1] == "position_ids":
-                        mod._buffers[parts[-1]] = torch.arange(buf.shape[-1], device="cuda").unsqueeze(0)
+                        mod._buffers[parts[-1]] = torch.arange(buf.shape[-1], device=target_device).unsqueeze(0)
                     else:
-                        mod._buffers[parts[-1]] = torch.zeros(buf.shape, dtype=buf.dtype, device="cuda")
+                        mod._buffers[parts[-1]] = torch.zeros(buf.shape, dtype=buf.dtype, device=target_device)
                 else:
-                    mod._buffers[parts[-1]] = buf.to("cuda")
+                    mod._buffers[parts[-1]] = buf.to(target_device)
 
         for moe in moe_layers.values():
             moe.fuse_shared()
@@ -430,12 +526,14 @@ class UnlimitedSVGEngine:
         base = config.rope_theta
         n_heads = config.num_attention_heads
         head_dim = config.hidden_size // n_heads
-        inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.int64, device="cuda").float() / head_dim))
-        t_pos = torch.arange(CONTEXT, device="cuda", dtype=torch.float32)
+        inv_freq = 1.0 / (
+            base ** (torch.arange(0, head_dim, 2, dtype=torch.int64, device=target_device).float() / head_dim)
+        )
+        t_pos = torch.arange(CONTEXT, device=target_device, dtype=torch.float32)
         freqs = torch.outer(t_pos, inv_freq)
         emb = torch.cat((freqs, freqs), dim=-1)
-        self._cos_table = emb.cos().to(torch.bfloat16)
-        self._sin_table = emb.sin().to(torch.bfloat16)
+        self._cos_table = emb.cos().to(compute_dtype)
+        self._sin_table = emb.sin().to(compute_dtype)
 
         for layer in model.model.layers:
             attn = layer.self_attn
@@ -444,23 +542,40 @@ class UnlimitedSVGEngine:
             )
             attn.rotary_emb.register_buffer("inv_freq", inv_freq.clone(), persistent=False)
 
-        # Persistent static KV cache up to the largest CUDA-graph bucket (8192 tokens ≈ 0.47 GiB)
-        max_graph_len = _CUDA_GRAPH_BUCKETS[-1]
-        n_layers = len(model.model.layers)
-        self._k_cache = torch.zeros((n_layers, 1, n_heads, max_graph_len, head_dim), dtype=torch.bfloat16, device="cuda")
-        self._v_cache = torch.zeros((n_layers, 1, n_heads, max_graph_len, head_dim), dtype=torch.bfloat16, device="cuda")
         self._graphs.clear()
+        self._use_cuda_graphs = use_cuda_graphs
+        if use_cuda_graphs:
+            max_graph_len = _CUDA_GRAPH_BUCKETS[-1]
+            n_layers = len(model.model.layers)
+            self._k_cache = torch.zeros(
+                (n_layers, 1, n_heads, max_graph_len, head_dim), dtype=compute_dtype, device=target_device
+            )
+            self._v_cache = torch.zeros(
+                (n_layers, 1, n_heads, max_graph_len, head_dim), dtype=compute_dtype, device=target_device
+            )
+        else:
+            self._k_cache = None
+            self._v_cache = None
         self._fast_decode = True
         return model.eval()
 
-    def _load_model(self, model_path: str, weights: list[Path], needs_state_dict_trick: bool):
+    def _load_model(self, weights: list[Path], model_path: str, needs_state_dict_trick: bool):
         if self.active_mode == "fast-int8":
             try:
-                return self._load_fast_int8(model_path, weights)
+                return self._load_fast_int8(weights, "cuda", torch.bfloat16, use_cuda_graphs=True)
             except Exception as exc:
                 traceback.print_exc()
                 print(f"[startup] fast-int8 load failed ({exc!r}); falling back to 4bit", flush=True)
-                self.active_mode = "4bit"
+                self.active_mode = "4bit" if self.hardware.get("has_bnb") else "bf16-offload"
+                self._fast_decode = False
+
+        if self.active_mode == "mps-int8":
+            try:
+                return self._load_fast_int8(weights, "mps", torch.float16, use_cuda_graphs=False)
+            except Exception as exc:
+                traceback.print_exc()
+                print(f"[startup] mps-int8 load failed ({exc!r}); falling back to cpu-int8", flush=True)
+                self.active_mode = "cpu-int8"
                 self._fast_decode = False
 
         common = dict(
@@ -470,58 +585,73 @@ class UnlimitedSVGEngine:
         )
 
         if self.active_mode == "4bit":
-            bnb_config = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_compute_dtype=torch.bfloat16,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_use_double_quant=True,
-                llm_int8_skip_modules=["sam_model", "vision_model", "projector", "lm_head"],
-            )
-            try:
-                return AutoModel.from_pretrained(
-                    model_path,
-                    torch_dtype=torch.bfloat16,
-                    quantization_config=bnb_config,
-                    device_map={"": 0},
-                    low_cpu_mem_usage=True,
-                    **common,
-                ).eval()
-            except Exception as exc:
-                print(f"[startup] 4bit load failed ({exc!r}); falling back to bf16-offload", flush=True)
-                self.active_mode = "bf16-offload"
+            if self.hardware.get("has_bnb"):
+                try:
+                    bnb_config = BitsAndBytesConfig(
+                        load_in_4bit=True,
+                        bnb_4bit_compute_dtype=torch.bfloat16,
+                        bnb_4bit_quant_type="nf4",
+                        bnb_4bit_use_double_quant=True,
+                        llm_int8_skip_modules=["sam_model", "vision_model", "projector", "lm_head"],
+                    )
+                    return AutoModel.from_pretrained(
+                        model_path,
+                        torch_dtype=torch.bfloat16,
+                        quantization_config=bnb_config,
+                        device_map={"": 0},
+                        low_cpu_mem_usage=True,
+                        **common,
+                    ).eval()
+                except Exception as exc:
+                    print(f"[startup] 4bit load failed ({exc!r}); falling back to bf16-offload", flush=True)
+            self.active_mode = "bf16-offload"
 
         if self.active_mode == "8bit":
-            bnb_config = BitsAndBytesConfig(
-                load_in_8bit=True,
-                llm_int8_skip_modules=["sam_model", "vision_model", "projector", "lm_head"],
-            )
+            if self.hardware.get("has_bnb"):
+                try:
+                    bnb_config = BitsAndBytesConfig(
+                        load_in_8bit=True,
+                        llm_int8_skip_modules=["sam_model", "vision_model", "projector", "lm_head"],
+                    )
+                    return AutoModel.from_pretrained(
+                        model_path,
+                        torch_dtype=torch.bfloat16,
+                        quantization_config=bnb_config,
+                        device_map={"": 0},
+                        low_cpu_mem_usage=True,
+                        **common,
+                    ).eval()
+                except Exception as exc:
+                    print(f"[startup] 8bit load failed ({exc!r}); falling back to bf16-offload", flush=True)
+            self.active_mode = "bf16-offload"
+
+        if self.active_mode == "bf16-offload":
             try:
+                free_bytes, _ = torch.cuda.mem_get_info()
+                gpu_budget_gib = max(2.5, (free_bytes / (1024**3)) - 2.0)
+                device_map = self._build_offload_map(gpu_budget_gib)
+                print(f"[startup] using bf16-offload (gpu budget ~{gpu_budget_gib:.1f} GiB)", flush=True)
                 return AutoModel.from_pretrained(
                     model_path,
                     torch_dtype=torch.bfloat16,
-                    quantization_config=bnb_config,
-                    device_map={"": 0},
+                    device_map=device_map,
                     low_cpu_mem_usage=True,
                     **common,
                 ).eval()
             except Exception as exc:
-                print(f"[startup] 8bit load failed ({exc!r}); falling back to bf16-offload", flush=True)
-                self.active_mode = "bf16-offload"
+                print(f"[startup] bf16-offload failed ({exc!r}); falling back to cpu-int8", flush=True)
+                self.active_mode = "cpu-int8"
 
-        if self.active_mode == "bf16-offload":
-            free_bytes, _ = torch.cuda.mem_get_info()
-            gpu_budget_gib = max(2.5, (free_bytes / (1024**3)) - 2.0)
-            device_map = self._build_offload_map(gpu_budget_gib)
-            print(f"[startup] using bf16-offload (gpu budget ~{gpu_budget_gib:.1f} GiB)", flush=True)
-            return AutoModel.from_pretrained(
-                model_path,
-                torch_dtype=torch.bfloat16,
-                device_map=device_map,
-                low_cpu_mem_usage=True,
-                **common,
-            ).eval()
+        if self.active_mode in ("cpu-int8", "cpu"):
+            try:
+                return self._load_fast_int8(weights, "cpu", torch.float32, use_cuda_graphs=False)
+            except Exception as exc:
+                traceback.print_exc()
+                print(f"[startup] cpu-int8 load failed ({exc!r}); falling back to cpu-fp32", flush=True)
+                self.active_mode = "cpu-fp32"
+                self._fast_decode = False
 
-        if self.active_mode == "cpu":
+        if self.active_mode == "cpu-fp32":
             return AutoModel.from_pretrained(
                 model_path,
                 torch_dtype=torch.float32,
@@ -720,13 +850,14 @@ class UnlimitedSVGEngine:
         temperature: float,
         budget: int,
     ) -> Iterator[dict]:
-        """High-throughput prefill + bucketed CUDA-graph / dynamic-slice decode loop."""
-        dev = torch.device("cuda:0")
+        """High-throughput prefill + CUDA-graph / dynamic-slice decode across CUDA, MPS, or CPU."""
+        dev = torch.device("cuda:0" if self.device == "cuda" else self.device)
+        is_cuda = dev.type == "cuda"
         prompt_tokens = input_ids.shape[0]
         input_ids_b = input_ids.unsqueeze(0).to(dev)
         images_ori_b = images_ori.to(dev)
         images_seq_mask_b = images_seq_mask.unsqueeze(0).to(dev)
-        images_crop_b = torch.zeros((1, 3, INPUT_RESOLUTION, INPUT_RESOLUTION), dtype=torch.bfloat16, device=dev)
+        images_crop_b = torch.zeros((1, 3, INPUT_RESOLUTION, INPUT_RESOLUTION), dtype=self.dtype, device=dev)
 
         eos_id = self.tokenizer.eos_token_id
         eos_text = self.tokenizer.decode([eos_id], skip_special_tokens=False)
@@ -736,7 +867,8 @@ class UnlimitedSVGEngine:
         max_graph_len = _CUDA_GRAPH_BUCKETS[-1]
 
         t_prefill0 = time.perf_counter()
-        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+        autocast_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if is_cuda else contextlib.nullcontext()
+        with torch.inference_mode(), autocast_ctx, _redirect_cuda_to(dev):
             out_prefill = self.model.model(
                 input_ids=input_ids_b,
                 images=[(images_crop_b, images_ori_b)],
@@ -749,22 +881,22 @@ class UnlimitedSVGEngine:
             first_logits = self.model.lm_head(out_prefill.last_hidden_state[:, -1:, :])[:, 0, :]
             cur_tok = self._sample_next_token(first_logits, temperature)
 
-            # Decide whether we start in static CUDA-graph cache or dynamic overflow cache
             dyn_k: torch.Tensor | None = None
             dyn_v: torch.Tensor | None = None
-            if prompt_tokens < max_graph_len:
+            if self._use_cuda_graphs and prompt_tokens < max_graph_len:
                 for i in range(n_layers):
                     self._k_cache[i, :, :, :prompt_tokens, :] = past[i][0]
                     self._v_cache[i, :, :, :prompt_tokens, :] = past[i][1]
             else:
                 alloc_len = min(CONTEXT, prompt_tokens + budget + 1)
-                dyn_k = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=torch.bfloat16, device=dev)
-                dyn_v = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=torch.bfloat16, device=dev)
+                dyn_k = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=self.dtype, device=dev)
+                dyn_v = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=self.dtype, device=dev)
                 for i in range(n_layers):
                     dyn_k[i, :, :, :prompt_tokens, :] = past[i][0]
                     dyn_v[i, :, :, :prompt_tokens, :] = past[i][1]
             del past, out_prefill
-        torch.cuda.synchronize()
+        if is_cuda:
+            torch.cuda.synchronize()
         t_prefill = time.perf_counter() - t_prefill0
 
         t_decode0 = time.perf_counter()
@@ -804,8 +936,7 @@ class UnlimitedSVGEngine:
                     if pos >= CONTEXT:
                         break
 
-                    if dyn_k is None and pos < max_graph_len:
-                        # Select smallest bucket strictly larger than pos
+                    if self._use_cuda_graphs and dyn_k is None and pos < max_graph_len:
                         target_bucket = next(b for b in _CUDA_GRAPH_BUCKETS if pos < b)
                         if target_bucket != active_bucket:
                             graph_entry = self._get_or_capture_graph(target_bucket)
@@ -822,8 +953,8 @@ class UnlimitedSVGEngine:
                     else:
                         if dyn_k is None:
                             alloc_len = min(CONTEXT, prompt_tokens + budget + 1)
-                            dyn_k = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=torch.bfloat16, device=dev)
-                            dyn_v = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=torch.bfloat16, device=dev)
+                            dyn_k = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=self.dtype, device=dev)
+                            dyn_v = torch.empty((n_layers, 1, n_heads, alloc_len, head_dim), dtype=self.dtype, device=dev)
                             dyn_k[:, :, :, :pos, :] = self._k_cache[:, :, :, :pos, :]
                             dyn_v[:, :, :, :pos, :] = self._v_cache[:, :, :, :pos, :]
                         logits = self._decode_step_dynamic(cur_tok, pos, dyn_k, dyn_v)
@@ -834,7 +965,8 @@ class UnlimitedSVGEngine:
                 yield {"add": tail, "tokens": produced}
         finally:
             del dyn_k, dyn_v
-            torch.cuda.empty_cache()
+            if is_cuda:
+                torch.cuda.empty_cache()
             t_decode = max(time.perf_counter() - t_decode0, 1e-6)
             rate = produced / t_decode
             if produced:
@@ -884,7 +1016,7 @@ class UnlimitedSVGEngine:
                 )
                 return
 
-            dev = torch.device("cuda:0" if self.device == "cuda" else "cpu")
+            dev = torch.device("cuda:0" if self.device == "cuda" else self.device)
             input_ids = input_ids.to(dev)
             images_ori = images_ori.to(dev)
             images_seq_mask = images_seq_mask.to(dev)
@@ -922,12 +1054,13 @@ class UnlimitedSVGEngine:
 
             def _worker():
                 try:
-                    with torch.inference_mode():
-                        if self.device == "cuda":
-                            with torch.autocast("cuda", dtype=torch.bfloat16):
-                                self.model.generate(**gen_kwargs)
-                        else:
-                            self.model.generate(**gen_kwargs)
+                    autocast_ctx = (
+                        torch.autocast("cuda", dtype=torch.bfloat16)
+                        if dev.type == "cuda"
+                        else contextlib.nullcontext()
+                    )
+                    with torch.inference_mode(), autocast_ctx, _redirect_cuda_to(dev):
+                        self.model.generate(**gen_kwargs)
                 except BaseException as exc:
                     traceback.print_exc()
                     gen_error.append(exc)
@@ -948,7 +1081,7 @@ class UnlimitedSVGEngine:
                         yield {"add": chunk, "tokens": produced}
             finally:
                 thread.join(timeout=60.0)
-                if self.device == "cuda":
+                if dev.type == "cuda":
                     torch.cuda.empty_cache()
                 elapsed = max(time.perf_counter() - started, 1e-6)
                 if produced:

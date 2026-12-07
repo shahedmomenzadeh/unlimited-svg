@@ -9,9 +9,14 @@ Local implementation of the [akhaliq/Unlimited-SVG-ZeroGPU](https://huggingface.
   - Browser-side `2048 × 2048` aspect-preserving gray-canvas preprocessing (`ImageOps.pad` equivalent, alpha flattened onto white).
   - Live incremental SVG preview while tokens stream, live editable SVG source pane, and drawing timelapse **Replay** with WebM export.
   - Temperature presets (`0`, `0.3`, `0.5`, `0.8`), token budget selector, auto-continue takes, and working **Stop** cancellation (`/api/cancel`).
-- **VRAM-Aware Loading** (`svg_engine.py`):
-  - `auto` (default): selects `fast-int8` on CUDA GPUs with >= 5 GiB free VRAM (streaming weight loader with < 0.5 GB peak CPU RAM, stacked per-channel INT8 MoE experts, `LlamaSdpaAttention`, fused QKV/shared projections, and bucketed CUDA Graphs), `4bit` NF4 when 3.5–5 GiB is free, and `bf16-offload` otherwise.
-  - Override via `UNLIMITED_SVG_MODE=auto|fast-int8|4bit|8bit|bf16|bf16-offload|cpu`.
+- **Automatic Hardware Detection & VRAM/RAM-Aware Loading** (`svg_engine.py`):
+  - `auto` (default) inspects your available GPU VRAM, system RAM, CUDA / Apple MPS support, and `bitsandbytes` availability at startup and selects the best mode automatically:
+    - **CUDA GPU (>= 5.0 GiB free VRAM)** → `fast-int8` (streaming weight loader with < 0.5 GB peak CPU RAM overhead, stacked per-channel INT8 MoE experts, `LlamaSdpaAttention`, fused QKV/shared projections, and bucketed CUDA Graphs; ~78–80 tok/s on RTX 4060).
+    - **CUDA GPU (3.5–5.0 GiB free VRAM + `bitsandbytes`)** → `4bit` NF4 (~2.6 GiB loaded, ~3.8 GiB peak VRAM).
+    - **CUDA GPU (2.5–3.5 GiB free VRAM + >= 7 GiB free RAM)** → `bf16-offload` (GPU/CPU layer split).
+    - **Apple Silicon (MPS + >= 6 GiB free RAM)** → `mps-int8` (stacked INT8 MoE on Metal).
+    - **CPU-only / Low-VRAM fallback** → `cpu-int8` (streams weights directly to CPU in `float32` compute + stacked INT8 MoE, ~5.2 GB RAM, with `.cuda()` calls safely redirected to CPU).
+  - Override via `UNLIMITED_SVG_MODE=auto|fast-int8|4bit|8bit|bf16|bf16-offload|mps-int8|cpu-int8|cpu-fp32|cpu`.
 - **CLI Inference** (`infer.py`):
   - Convert any image to a validated `.svg` directly from the terminal.
 
@@ -107,7 +112,7 @@ pip install --extra-index-url https://download.pytorch.org/whl/cu130 `
     requests==2.34.2 gradio==6.13.0 hf-transfer>=0.1.9
   ```
 
-> **Note for macOS / CPU users:** Upstream `baidu/Unlimited-SVG` modeling code (`modeling_unlimitedsvg.py`) contains a `.cuda()` call during multimodal embedding scatter, so `UNLIMITED_SVG_MODE=cpu` is experimental and much slower than CUDA GPU inference.
+> **Note for macOS / CPU users:** `auto` mode automatically detects Apple MPS (`mps-int8`) or CPU-only machines (`cpu-int8`) and redirects upstream `modeling_unlimitedsvg.py` `.cuda()` calls to your active device. CPU-only execution uses ~5.2 GB RAM (~32s prefill + ~6 tok/s decode observed on x86 CPU), so it works reliably without a GPU, though CUDA GPUs are much faster.
 
 ## Running the Studio Web App
 
@@ -128,7 +133,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860) in your browser.
 | --- | --- | --- |
 | `UNLIMITED_SVG_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` to expose on LAN) |
 | `UNLIMITED_SVG_PORT` | `7860` | Server port |
-| `UNLIMITED_SVG_MODE` | `auto` | `auto`, `fast-int8`, `4bit`, `8bit`, `bf16`, `bf16-offload`, `cpu` |
+| `UNLIMITED_SVG_MODE` | `auto` | `auto`, `fast-int8`, `4bit`, `8bit`, `bf16`, `bf16-offload`, `mps-int8`, `cpu-int8`, `cpu-fp32`, `cpu` |
 | `UNLIMITED_SVG_MODEL` | `baidu/Unlimited-SVG` | Hugging Face model ID or local directory |
 
 Examples:

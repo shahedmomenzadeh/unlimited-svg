@@ -167,6 +167,7 @@ async def status():
         "error": engine.load_error,
         "device_label": engine.device_label,
         "mode": engine.active_mode,
+        "hardware": engine.hardware,
         "model": MODEL_ID,
         "prompt": PROMPT,
         "context": CONTEXT,

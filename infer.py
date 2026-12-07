@@ -19,7 +19,7 @@ def main() -> None:
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_NEW_TOKENS, help="Max new tokens")
     parser.add_argument(
         "--mode",
-        choices=["auto", "fast-int8", "4bit", "8bit", "bf16", "bf16-offload", "cpu"],
+        choices=["auto", "fast-int8", "4bit", "8bit", "bf16", "bf16-offload", "mps-int8", "cpu-int8", "cpu-fp32", "cpu"],
         default="auto",
         help="Precision/offload mode (default: auto)",
     )
