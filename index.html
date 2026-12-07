@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Unlimited SVG Studio · baidu/Unlimited-SVG</title>
+<style>
+  @font-face {
+    font-family: "Archivo";
+    src: url("https://huggingface.co/spaces/baidu/Unlimited-SVG/resolve/main/web/static/archivo-ui.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  :root {
+    --bg0: #0a1128;
+    --bg1: #102052;
+    --bg2: #1e3f8f;
+    --glass: rgba(13, 22, 54, 0.55);
+    --glass-2: rgba(255, 255, 255, 0.06);
+    --glass-3: rgba(255, 255, 255, 0.1);
+    --line: rgba(255, 255, 255, 0.14);
+    --text: #f4f7ff;
+    --muted: #a8b6dc;
+    --faint: #6f80b0;
+    --grad: linear-gradient(92deg, #c4b5fd, #7dd3fc);
+    --warn: #fbbf24;
+    --ok: #6ee7a0;
+    --err: #fb7185;
+    --sans: "Archivo", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--sans);
+    background:
+      radial-gradient(900px 500px at 85% 20%, rgba(125, 211, 252, 0.12), transparent 60%),
+      radial-gradient(700px 500px at 10% 90%, rgba(196, 181, 253, 0.08), transparent 55%),
+      linear-gradient(115deg, var(--bg0) 0%, var(--bg1) 55%, var(--bg2) 130%);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 22px;
+    background: rgba(10, 17, 40, 0.55);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(12px);
+    flex: 0 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand .logo {
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+    background: linear-gradient(135deg, #1b2a5e, #2c4db3);
+    border: 1px solid rgba(255, 255, 255, 0.2); font-size: 16px; flex: 0 0 auto;
+  }
+  .brand h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: 0.01em; }
+  .brand h1 .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .brand .sub b { color: var(--text); font-weight: 600; }
+
+  .btn {
+    font-size: 13px; color: var(--muted);
+    padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--glass-2); cursor: pointer; text-decoration: none;
+    transition: background .15s, border-color .15s, color .15s;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn:hover { background: var(--glass-3); color: var(--text); border-color: rgba(255, 255, 255, 0.28); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary {
+    background: linear-gradient(92deg, #7c6cf0, #38bdf8);
+    color: #fff; border-color: transparent; font-weight: 600;
+  }
+  .btn.primary:hover { filter: brightness(1.1); background: linear-gradient(92deg, #7c6cf0, #38bdf8); }
+  .btn.stop { color: var(--err); border-color: rgba(251, 113, 133, 0.4); }
+  .btn.stop:hover { background: rgba(251, 113, 133, 0.12); border-color: var(--err); color: var(--err); }
+  .btn.go {
+    background: linear-gradient(92deg, #7c6cf0, #38bdf8);
+    color: #fff; border-color: transparent; font-weight: 600;
+    justify-content: center; width: 100%; padding: 12px; font-size: 14.5px; border-radius: 12px;
+  }
+  .btn.go:hover { filter: brightness(1.1); }
+  .btn.cont { color: var(--ok); border-color: rgba(110, 231, 160, 0.35); }
+  .btn.cont:hover { background: rgba(110, 231, 160, 0.1); border-color: var(--ok); color: var(--ok); }
+
+  .hdr-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .build-own {
+    font-size: 13px; font-weight: 600;
+    padding: 6px 14px; border: 1.5px solid var(--line); border-radius: 999px;
+    background: var(--glass-2); color: #c9d6ff; text-decoration: none; white-space: nowrap;
+    transition: background .15s, border-color .15s;
+  }
+  .build-own:hover { background: var(--glass-3); border-color: rgba(255, 255, 255, 0.3); }
+  .ml-badge { display: inline-flex; align-items: center; }
+  .ml-badge img { height: 26px; display: block; border-radius: 4px; }
+
+  .studio { flex: 1; display: flex; min-height: 0; }
+
+  /* ---------- left panel: image + controls ---------- */
+  .panel-left {
+    width: 400px; min-width: 300px; flex: 0 0 auto;
+    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(10, 17, 40, 0.35);
+    backdrop-filter: blur(6px);
+  }
+  .left-scroll { flex: 1; overflow-y: auto; padding: 18px 16px; }
+  .hero { text-align: center; padding: 24px 8px 8px; }
+  .hero .kicker { font-size: 12px; color: #9db4e8; letter-spacing: 0.02em; margin-bottom: 6px; }
+  .hero-logo {
+    width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center;
+    background: linear-gradient(135deg, #1b2a5e, #2c4db3);
+    border: 1px solid rgba(255, 255, 255, 0.2); font-size: 26px; margin: 0 auto;
+  }
+  .hero-title { font-size: 31px; font-weight: 700; margin: 12px 0 6px; letter-spacing: -0.01em; }
+  .try-demo {
+    display: inline-flex; align-items: center; gap: 10px; margin-top: 14px;
+    font-family: var(--sans); font-size: 14.5px; font-weight: 600; color: var(--text);
+    background: var(--glass-2); border: 1px solid var(--line); border-radius: 999px;
+    padding: 10px 18px 10px 12px; cursor: pointer;
+    transition: background .15s, border-color .15s, transform .15s;
+  }
+  .try-demo:hover { background: var(--glass-3); border-color: rgba(125, 211, 252, 0.5); transform: translateY(-1px); }
+  .try-demo .arrow {
+    width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    border: 1.5px solid rgba(255, 255, 255, 0.35); font-size: 13px;
+  }
+  .hero-title .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero-sub { font-size: 13.5px; color: var(--muted); margin: 0 auto 6px; max-width: 300px; line-height: 1.55; }
+
+  #dropzone {
+    border: 1.5px dashed rgba(255, 255, 255, 0.25); border-radius: 14px; padding: 30px 22px;
+    text-align: center; color: var(--muted); font-size: 13px;
+    cursor: pointer; line-height: 1.6; transition: border-color .15s, background .15s;
+    margin: 6px 0 14px;
+  }
+  #dropzone:hover, #dropzone.drag { border-color: #7dd3fc; background: rgba(125, 211, 252, 0.08); color: var(--text); }
+  #dropzone .big { font-size: 26px; margin-bottom: 6px; }
+  #dropzone .dz-title { color: var(--text); font-weight: 600; }
+
+  .img-card {
+    background: var(--glass-2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px; display: none; margin-bottom: 12px;
+  }
+  .img-card.show { display: block; }
+  .img-card .thumb {
+    width: 100%; height: 150px; border-radius: 8px; overflow: hidden; background: #fff;
+    display: grid; place-items: center;
+  }
+  .img-card img { max-width: 100%; max-height: 150px; object-fit: contain; display: block; }
+  .img-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .img-meta .bytes { color: var(--faint); margin-left: auto; }
+  .img-meta .remove { cursor: pointer; font-size: 14px; padding: 0 2px; }
+  .img-meta .remove:hover { color: var(--err); }
+
+  .composer { border-top: 1px solid var(--line); background: rgba(10, 17, 40, 0.55); padding: 12px 14px 14px; flex: 0 0 auto; backdrop-filter: blur(10px); }
+  .effort-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .effort-label { font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.06em; flex: 0 0 auto; }
+  .effort-pills { display: flex; background: rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 2px; gap: 2px; }
+  .pill { font-size: 11.5px; padding: 4px 10px; border-radius: 6px; border: none; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+  .pill.active { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+  select.mini {
+    font-size: 12px; color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; background: rgba(13, 22, 54, 0.7); padding: 5px 8px; outline: none;
+  }
+  select.mini option { background: #0d1636; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check input { accent-color: #7c6cf0; }
+  .take-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .take-actions .btn { flex: 1; justify-content: center; }
+  .note-line { font-size: 12px; color: var(--muted); margin-top: 8px; min-height: 17px; line-height: 1.5; }
+  .note-line.warn { color: var(--warn); }
+  .note-line.err { color: var(--err); }
+  .note-line.ok { color: var(--ok); }
+
+  /* ---------- workbench ---------- */
+  .panel-work { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: rgba(8, 14, 36, 0.45); backdrop-filter: blur(4px); }
+  .workbar {
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+    background: rgba(10, 17, 40, 0.55); border-bottom: 1px solid var(--line); flex: 0 0 auto; flex-wrap: wrap;
+    backdrop-filter: blur(10px);
+  }
+  .tabs { display: flex; background: rgba(255, 255, 255, 0.07); border-radius: 9px; padding: 3px; gap: 2px; }
+  .tab {
+    font-size: 12.5px; padding: 5px 14px; border-radius: 7px;
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .tab.active { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+  .artifact-chip {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--glass-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 6px 12px; font-size: 12px; color: var(--text);
+    min-width: 0; overflow: hidden;
+  }
+  .artifact-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
+  .artifact-chip.live .dot { background: var(--warn); animation: blink 1s steps(2) infinite; }
+  .artifact-chip.done .dot { background: var(--ok); }
+  .artifact-chip .bytes { color: var(--faint); margin-left: auto; white-space: nowrap; }
+  @keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+  .workbar .spacer { flex: 1; }
+
+  .stage { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 14px; overflow: auto; }
+  .frame-wrap {
+    width: 100%; height: 100%; background: rgba(6, 11, 30, 0.55); border: 1px solid var(--line);
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 4px 24px rgba(2, 6, 20, 0.45);
+    display: flex; flex-direction: column;
+  }
+  .frame-wrap[hidden] { display: none !important; }
+  #svgHost { flex: 1; position: relative; overflow: auto; background: #fff; }
+  #svgHost img, #svgHost svg { display: block; max-width: 100%; margin: 0 auto; }
+  #svgHost .partial-host svg { display: block; width: 100%; height: auto; }
+  #placeholder {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--faint); font-size: 13px;
+    text-align: center; line-height: 1.6; pointer-events: none; padding: 12px;
+  }
+  .code-wrap {
+    flex: 1; display: none; overflow: hidden; background: #081029; min-height: 0;
+  }
+  .code-inner { display: flex; height: 100%; width: 100%; }
+  #gutter {
+    padding: 16px 8px 16px 16px; color: #3c4d7a; text-align: right; user-select: none;
+    font: 12.5px/1.55 "SF Mono", "Menlo", "Monaco", "Courier New", monospace;
+    min-width: 3.4em; flex: none; white-space: pre;
+    height: 100%; overflow: hidden;
+    display: none; /* line numbers cannot track soft-wrapped rows */
+  }
+  #sourceArea {
+    flex: 1 1 0; min-width: 0; width: 100%; background: transparent; color: #dbe6ff; border: none; outline: none;
+    resize: none; padding: 16px 18px 16px 6px;
+    font: 12.5px/1.55 "SF Mono", "Menlo", "Monaco", "Courier New", monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden;
+    overflow-y: auto; caret-color: #7dd3fc;
+  }
+  #sourceArea[readonly] { color: #93a5d4; }
+
+  /* replay */
+  .replay-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; min-height: 0; }
+  canvas#replayCanvas { max-width: 100%; max-height: 100%; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  .replay-bar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); flex-wrap: wrap; justify-content: center; }
+  .replay-strip { display: flex; gap: 12px; width: 100%; flex: 1; min-height: 0; align-items: stretch; justify-content: center; }
+  .replay-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .pane-label { font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+  .replay-pane.draw-pane { flex: 0 0 42%; }
+  .replay-pane.code-pane { flex: 1; }
+
+  .draw-wrap { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .svg-cursor { position: absolute; z-index: 5; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)); transition: left .12s linear, top .12s linear; }
+  #replayCode { flex: 1; min-height: 0; overflow: auto; margin: 0; background: #081029; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font: 11.5px/1.5 "SF Mono", "Menlo", "Monaco", "Courier New", monospace; color: #dbe6ff; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .replay-empty { color: var(--faint); font-size: 13px; border: 1.5px dashed rgba(255, 255, 255, 0.2); border-radius: 14px; padding: 40px 30px; text-align: center; line-height: 1.6; }
+
+  /* toast */
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translate(-50%, 90px);
+    background: rgba(13, 22, 54, 0.92); color: var(--text); border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px 18px;
+    display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+    box-shadow: 0 12px 40px rgba(2, 6, 20, 0.6); transition: transform .35s cubic-bezier(.2,.9,.3,1.2); z-index: 60;
+    backdrop-filter: blur(10px);
+  }
+  .toast.show { transform: translate(-50%, 0); }
+  .toast .btn { border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.08); color: var(--text); }
+  .toast .btn:hover { background: rgba(255,255,255,0.16); }
+
+  /* about modal */
+  .docs-overlay {
+    position: fixed; inset: 0; background: rgba(4, 8, 22, 0.6);
+    display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px;
+    backdrop-filter: blur(4px);
+  }
+  .docs-overlay.open { display: flex; }
+  .docs-modal {
+    background: linear-gradient(135deg, #0d1636, #14265c); border-radius: 16px; max-width: 640px; width: 100%;
+    max-height: 80vh; overflow: auto; box-shadow: 0 20px 60px rgba(2, 6, 20, 0.7);
+    border: 1px solid var(--line);
+  }
+  .docs-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+  .docs-header h3 { margin: 0; font-size: 17px; font-weight: 600; }
+  .docs-close { background: none; border: none; font-size: 22px; cursor: pointer; color: var(--muted); padding: 0 4px; line-height: 1; }
+  .docs-close:hover { color: var(--text); }
+  .docs-body { padding: 18px 22px 22px; font-size: 14px; line-height: 1.6; }
+  .docs-body p { margin: 0 0 12px; }
+  .docs-body a { color: #7dd3fc; }
+  .docs-body code { font-family: "SF Mono", "Menlo", monospace; font-size: 12.5px; background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 4px; }
+  .stat-row { display: flex; gap: 10px; margin: 14px 0; flex-wrap: wrap; }
+  .stat { flex: 1; min-width: 140px; background: var(--glass-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat .n { font-size: 21px; font-weight: 700; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stat .l { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+
+  @media (max-width: 900px) {
+    .studio { flex-direction: column; overflow-y: auto; }
+    .panel-left { width: 100%; border-right: none; border-bottom: 1px solid var(--line); min-height: 45vh; }
+    .panel-work { min-height: 60vh; }
+    body { overflow: auto; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">◈</div>
+      <div>
+        <h1>Unlimited <span class="grad">SVG</span> Studio</h1>
+        <div class="sub">built with <b>baidu/Unlimited-SVG</b> · running locally on GPU</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <button class="btn" id="gpuChip" type="button" disabled><span class="dot" style="width:8px;height:8px;border-radius:50%;background:var(--faint)"></span><span id="gpuText">connecting…</span></button>
+      <button class="btn" id="openAbout" type="button">About →</button>
+    </div>
+  </header>
+
+  <div class="studio">
+    <section class="panel-left">
+      <div class="left-scroll">
+        <div class="hero" id="hero">
+          <div class="kicker">Trace On — Projection of Visual Worlds into SVG-Anything</div>
+          <div class="hero-logo">◈</div>
+          <h2 class="hero-title">Unlimited <span class="grad">SVG</span> Studio</h2>
+          <p class="hero-sub">Drop in a photo, logo, chart or diagram — the model redraws it as a structured, editable SVG that streams in live.</p>
+          <button class="try-demo" id="sampleBtn" type="button"><span class="arrow">→</span> Try the sample image</button>
+        </div>
+        <div id="dropzone" role="button" tabindex="0" aria-label="Upload an image">
+          <div class="big">🖼️</div>
+          <div class="dz-title">Drop an image, paste, or click to browse</div>
+          fitted onto the model's 2048 × 2048 gray canvas<br>JPG · PNG · WEBP · up to 32 MB
+        </div>
+        <div class="img-card" id="imgCard">
+          <div class="thumb"><img id="inputImg" alt="input image" /></div>
+          <div class="img-meta">
+            <span id="imgName">image</span>
+            <span class="bytes" id="imgBytes"></span>
+            <span class="remove" id="removeImg" title="Remove image">✕</span>
+          </div>
+        </div>
+
+      </div>
+      <div class="composer">
+        <div class="effort-row">
+          <span class="effort-label">Temp</span>
+          <div class="effort-pills" id="tempPills">
+            <button class="pill active" data-v="0">0</button>
+            <button class="pill" data-v="0.3">0.3</button>
+            <button class="pill" data-v="0.5">0.5</button>
+            <button class="pill" data-v="0.8">0.8</button>
+          </div>
+          <span class="effort-label" style="margin-left:4px">Take</span>
+          <select class="mini" id="tokensSelect">
+            <option value="0" selected>Auto · ~12k</option>
+            <option value="4096">4,096</option>
+            <option value="8192">8,192</option>
+            <option value="12288">12,288</option>
+            <option value="16384">16,384</option>
+          </select>
+        </div>
+        <div class="effort-row">
+          <label class="check"><input type="checkbox" id="autoChain" checked> Auto-continue takes</label>
+          <span class="check" style="margin-left:auto" id="takeCount"></span>
+        </div>
+        <button class="btn go" id="goBtn" disabled>Vectorize →</button>
+        <div class="take-actions">
+          <button class="btn stop" id="cancelBtn" hidden>■ Stop</button>
+        </div>
+        <div class="note-line" id="note"></div>
+      </div>
+    </section>
+
+    <section class="panel-work">
+      <div class="workbar">
+        <div class="tabs">
+          <button class="tab active" id="tabPreview">Preview</button>
+          <button class="tab" id="tabCode">Code</button>
+          <button class="tab" id="tabReplay">Replay</button>
+        </div>
+        <div class="artifact-chip" id="artifactChip">
+          <span class="dot"></span>
+          <span id="chipLabel">output.svg</span>
+          <span class="bytes" id="chipBytes"></span>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn" id="copyBtn" disabled>Copy</button>
+        <button class="btn" id="downloadBtn" disabled>Download SVG</button>
+      </div>
+      <div class="stage">
+        <div class="frame-wrap" id="previewFrame">
+          <div id="svgHost">
+            <div id="placeholder">The vectorized result renders here —<br>live while the model writes the SVG.</div>
+          </div>
+        </div>
+        <div class="frame-wrap" id="codeFrame" hidden>
+          <div class="code-wrap" id="codeWrap" style="display:flex">
+            <div class="code-inner">
+              <div id="gutter">1</div>
+              <textarea id="sourceArea" spellcheck="false" wrap="off" readonly placeholder="The SVG source streams here — live. Once it lands you can edit it like any file, and the preview follows your edits."></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="frame-wrap" id="replayFrame" hidden>
+          <div class="replay-body">
+            <div class="replay-empty" id="replayEmpty">The drawing process replays here —<br>snapshots are captured live while the SVG streams,<br>then stitched into a timelapse when it completes.</div>
+            <div class="replay-strip" id="replayStrip" hidden>
+              <div class="replay-pane draw-pane">
+                <div class="pane-label">drawing</div>
+                <div class="draw-wrap">
+                  <canvas id="replayCanvas" width="640" height="640"></canvas>
+                  <div class="svg-cursor" id="svgCursor" hidden><svg width="18" height="22" viewBox="0 0 18 22"><path d="M1 1 L1 16.5 L5.4 13 L8.2 19.6 L11.2 18.3 L8.4 11.9 L14 11.9 Z" fill="#fff" stroke="#0a1128" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+                </div>
+              </div>
+              <div class="replay-pane code-pane">
+                <div class="pane-label">code</div>
+                <pre id="replayCode"></pre>
+              </div>
+            </div>
+            <div class="replay-bar" id="replayBar" hidden>
+              <button class="btn" id="playBtn">▶ Play</button>
+              <select class="mini" id="speedSelect">
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+                <option value="8">8×</option>
+                <option value="16">16×</option>
+                <option value="32">32×</option>
+              </select>
+              <span id="frameInfo"></span>
+              <button class="btn" id="exportBtn">Export WebM</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"><span id="toastMsg">Copied</span><button class="btn" id="toastClose">Dismiss</button></div>
+
+  <div class="docs-overlay" id="docsOverlay">
+    <div class="docs-modal">
+      <div class="docs-header"><h3>About this Studio</h3><button class="docs-close" id="closeAbout">×</button></div>
+      <div class="docs-body">
+        <p><b>Unlimited SVG Studio</b> turns any image into a structured, editable SVG with <a href="https://huggingface.co/baidu/Unlimited-SVG" target="_blank" rel="noopener">baidu/Unlimited-SVG</a>, running locally on your machine via PyTorch &amp; Transformers.</p>
+        <p>The SVG streams in live. Complex images can need many tokens — if a take ends before <code>&lt;/svg&gt;</code> closes, the studio automatically chains further takes and the model resumes writing from the partial SVG until complete (Stop ends it early). You can edit the source in the Code pane — the preview follows your edits — and watch the drawing process in Replay, exportable as a WebM timelapse.</p>
+        <div class="stat-row">
+          <div class="stat"><div class="n">2048²</div><div class="l">input canvas — the resolution the model was trained at</div></div>
+          <div class="stat"><div class="n">1024</div><div class="l">vision tokens compress the whole image</div></div>
+          <div class="stat"><div class="n">32k</div><div class="l">generation context</div></div>
+          <div class="stat"><div class="n">0.5B</div><div class="l">activated MoE parameters per token</div></div>
+        </div>
+        <p style="font-size:12.5px;color:var(--muted)">Temperature: keep low (0–0.3) for CAD/diagrams where exact geometry matters, raise (0.5–0.8) for photos to avoid repetitive loops. Local adaptation of <a href="https://huggingface.co/spaces/akhaliq/Unlimited-SVG-ZeroGPU" target="_blank" rel="noopener">akhaliq/Unlimited-SVG-ZeroGPU</a>.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const INPUT_SIZE = 2048;
+  // No take limit: the chain runs until the SVG closes (Stop ends it early,
+  // and the account's own ZeroGPU quota is the natural bound). The only guard
+  // is against a restart loop — see the restart handling in onPayload.
+  const state = {
+    uploadPath: null,
+    raw: "",
+    tokens: 0,
+    done: false,
+    running: false,
+    es: null,
+    t0: 0, tFirst: 0,
+    chain: 0,
+    chainBlocked: false,
+    edited: false,
+    resumes: 0,
+    takeBytes: 0,
+    restartCount: 0,
+  };
+  let replayFrames = [], replayReady = false, playing = false, recorder = null;
+  let lastCursorPt = null, exportCv = null;
+  let frameIdx = 0, lastTick = 0, lastSnap = 0, lastSnapSvg = "";
+  const PLAY_FPS = 12;
+
+  /* ---------- status chip ---------- */
+  async function pollStatus() {
+    const dot = $("gpuChip").querySelector(".dot"), text = $("gpuText");
+    try {
+      const resp = await fetch("/api/status");
+      const data = await resp.json();
+      dot.style.background = data.online ? "var(--ok)" : "var(--warn)";
+      text.textContent = data.online ? (data.device_label || "GPU ready") : "loading model…";
+    } catch {
+      dot.style.background = "var(--err)";
+      text.textContent = "unreachable";
+    }
+    setTimeout(pollStatus, 10000);
+  }
+  pollStatus();
+
+  /* ---------- temperature pills & presets ---------- */
+  function bindPills(container, onPick) {
+    container.querySelectorAll(".pill").forEach((p) => p.addEventListener("click", () => {
+      container.querySelectorAll(".pill").forEach((q) => q.classList.remove("active"));
+      p.classList.add("active");
+      onPick(p.dataset.v);
+    }));
+  }
+  let temperature = 0;
+  bindPills($("tempPills"), (v) => { temperature = parseFloat(v); });
+
+  /* ---------- official sample image ---------- */
+  $("sampleBtn").addEventListener("click", async () => {
+    note("Loading the official sample image…");
+    try {
+      const resp = await fetch("/api/sample");
+      if (!resp.ok) throw new Error(`fetch failed (${resp.status})`);
+      const blob = await resp.blob();
+      await handleFile(new File([blob], "unlimited-svg-sample.png", { type: blob.type || "image/png" }));
+    } catch (err) {
+      note(`Could not load the sample: ${err.message}`, "err");
+    }
+  });
+
+  /* ---------- about modal ---------- */
+  $("openAbout").addEventListener("click", () => $("docsOverlay").classList.add("open"));
+  $("closeAbout").addEventListener("click", () => $("docsOverlay").classList.remove("open"));
+  $("docsOverlay").addEventListener("click", (e) => { if (e.target === $("docsOverlay")) $("docsOverlay").classList.remove("open"); });
+
+  /* ---------- toast ---------- */
+  let toastTimer = null;
+  function toast(msg) {
+    $("toastMsg").textContent = msg;
+    $("toast").classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("toast").classList.remove("show"), 2600);
+  }
+  $("toastClose").addEventListener("click", () => $("toast").classList.remove("show"));
+
+  /* ---------- input: drop / paste / browse ---------- */
+  const dropzone = $("dropzone");
+  dropzone.addEventListener("click", () => pickFile());
+  dropzone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") pickFile(); });
+  ["dragenter", "dragover"].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("drag"); }));
+  dropzone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) handleFile(file);
+  });
+  window.addEventListener("paste", (e) => {
+    const item = e.clipboardData && [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
+    if (item) handleFile(item.getAsFile());
+  });
+  $("removeImg").addEventListener("click", clearImage);
+
+  function pickFile() {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "image/*";
+    input.addEventListener("change", () => { if (input.files[0]) handleFile(input.files[0]); });
+    input.click();
+  }
+
+  function note(msg, cls) {
+    const el = $("note");
+    el.textContent = msg || "";
+    el.className = "note-line" + (cls ? " " + cls : "");
+  }
+
+  function clearImage() {
+    state.uploadPath = null;
+    $("imgCard").classList.remove("show");
+    $("dropzone").style.display = "";
+    $("hero").style.display = "";
+    $("goBtn").disabled = true;
+    resetOutput();
+    note("");
+  }
+
+  async function handleFile(file) {
+    if (!file.type.startsWith("image/")) { note("That file is not an image.", "err"); return; }
+    if (file.size > 32 * 1024 * 1024) { note("Image exceeds 32 MB.", "err"); return; }
+    note("Preparing image…");
+    try {
+      const blob = await prepareImage(file);
+      const resp = await fetch("/upload", { method: "POST", body: blob });
+      if (!resp.ok) throw new Error(`upload failed (${resp.status})`);
+      const data = await resp.json();
+      state.uploadPath = data.path;
+      $("inputImg").src = URL.createObjectURL(blob);
+      $("imgName").textContent = file.name || "pasted image";
+      $("imgBytes").textContent = `${(file.size / 1024).toFixed(0)} KB → 2048²`;
+      $("imgCard").classList.add("show");
+      $("dropzone").style.display = "none";
+      $("hero").style.display = "none";
+      $("goBtn").disabled = false;
+      resetOutput();
+      note("Ready — press Vectorize.");
+    } catch (err) {
+      note(`Could not prepare the image: ${err.message}`, "err");
+    }
+  }
+
+  /* Fit onto the model's canvas: composite transparent pixels onto white,
+     then center on a 2048 × 2048 gray (127) canvas — the exact recipe of
+     the official infer_hf.py (ImageOps.pad, BICUBIC). */
+  async function prepareImage(file) {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const flat = document.createElement("canvas");
+    flat.width = bitmap.width; flat.height = bitmap.height;
+    const fctx = flat.getContext("2d");
+    fctx.fillStyle = "#ffffff";
+    fctx.fillRect(0, 0, flat.width, flat.height);
+    fctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const canvas = document.createElement("canvas");
+    canvas.width = INPUT_SIZE; canvas.height = INPUT_SIZE;
+    const ctx = canvas.getContext("2d");
+    const scale = Math.min(INPUT_SIZE / flat.width, INPUT_SIZE / flat.height);
+    const w = Math.round(flat.width * scale), h = Math.round(flat.height * scale);
+    ctx.fillStyle = "#7f7f7f";
+    ctx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(flat, Math.round((INPUT_SIZE - w) / 2), Math.round((INPUT_SIZE - h) / 2), w, h);
+    return await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+  }
+
+  /* ---------- workbench tabs ---------- */
+  function selectTab(which) {
+    for (const v of ["preview", "code", "replay"]) {
+      $("tab" + v[0].toUpperCase() + v.slice(1)).classList.toggle("active", which === v);
+    }
+    $("previewFrame").hidden = which !== "preview";
+    $("codeFrame").hidden = which !== "code";
+    $("replayFrame").hidden = which !== "replay";
+  }
+  $("tabPreview").addEventListener("click", () => selectTab("preview"));
+  $("tabCode").addEventListener("click", () => selectTab("code"));
+  $("tabReplay").addEventListener("click", () => selectTab("replay"));
+
+  /* ---------- footer actions ---------- */
+  $("goBtn").addEventListener("click", () => startFresh());
+  $("cancelBtn").addEventListener("click", cancelGeneration);
+  $("copyBtn").addEventListener("click", async () => {
+    const svg = extractSvg(currentSource());
+    if (svg) { await navigator.clipboard.writeText(svg); toast("SVG source copied"); }
+  });
+  $("downloadBtn").addEventListener("click", () => {
+    const svg = extractSvg(currentSource());
+    if (!svg) return;
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "unlimited-svg.svg"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  });
+
+  function currentSource() {
+    return state.edited ? $("sourceArea").value : state.raw;
+  }
+
+  function setChip(mode, label, bytes) {
+    const chip = $("artifactChip");
+    chip.classList.remove("live", "done");
+    if (mode === "live") chip.classList.add("live");
+    if (mode === "done") chip.classList.add("done");
+    $("chipLabel").textContent = label;
+    $("chipBytes").textContent = bytes || "";
+  }
+
+  function setRunning(on) {
+    state.running = on;
+    $("goBtn").disabled = on || !state.uploadPath;
+    $("cancelBtn").hidden = !on;
+    $("copyBtn").disabled = on || !extractSvg(currentSource());
+    $("downloadBtn").disabled = on || !extractSvg(currentSource());
+    $("sourceArea").readOnly = on;
+    $("takeCount").textContent = state.tokens ? `${state.tokens.toLocaleString()} tokens · take ${state.chain + 1}` : "";
+  }
+
+  function cancelGeneration() {
+    fetch("/api/cancel", { method: "POST" }).catch(() => {});
+    if (state.es) { state.es.close(); state.es = null; }
+    state.chainBlocked = true;
+    if (state.raw) finalize("stop");
+    else {
+      setRunning(false);
+      setChip("idle", "output.svg", "");
+      note("Stopped.");
+    }
+  }
+
+  function resetOutput() {
+    state.raw = ""; state.tokens = 0; state.done = false;
+    state.chain = 0; state.chainBlocked = false; state.edited = false; state.resumes = 0;
+    state.takeBytes = 0; state.restartCount = 0;
+    $("sourceArea").value = "";
+    gutterLines = 0;
+    $("gutter").textContent = "1";
+    const host = $("svgHost");
+    host.querySelector(".partial-host")?.remove();
+    host.querySelector("img")?.remove();
+    $("placeholder").style.display = "grid";
+    setChip("idle", "output.svg", "");
+    $("takeCount").textContent = "";
+    pvReset();
+    replayFrames = []; replayReady = false;
+    playing = false; recorder = null; frameIdx = 0; lastSnap = 0; lastSnapSvg = "";
+    snapQueue = Promise.resolve(); replayImgCache.clear(); drawnIdx = -1; lastCursorPt = null;
+    $("replayStrip").hidden = true;
+    $("replayCode").textContent = "";
+    $("svgCursor").hidden = true;
+    $("replayBar").hidden = true;
+    $("replayEmpty").style.display = "";
+    $("frameInfo").textContent = "";
+    $("playBtn").textContent = "▶ Play";
+    if ($("tabReplay").classList.contains("active")) selectTab("preview");
+  }
+
+  /* ---------- generation & chained takes ---------- */
+  async function startFresh() {
+    if (!state.uploadPath || state.running) return;
+    resetOutput();
+    startTake(false);
+  }
+
+  async function startTake(isContinue) {
+    if (!state.uploadPath || state.running) return;
+    if (isContinue && !state.raw) return;
+    state.done = false;
+    state.takeBytes = 0;
+    state.t0 = performance.now(); state.tFirst = 0;
+    setRunning(true);
+    setChip("live", isContinue ? `output.svg · take ${state.chain + 1}` : "output.svg · take 1", "streaming…");
+    if (isContinue) note(`Take ${state.chain + 1} — resuming the SVG from token ${state.tokens.toLocaleString()}.`, "warn");
+    else note("");
+
+    /* Browser flow mirrors the Inkling studio (akhaliq/inkling-2-mini-pi-adapted),
+       which is proven in-browser on a ZeroGPU Server app: a plain POST to
+       /gradio_api/call/v2/generate, then an EventSource on the returned
+       event_id. No @gradio/client and no queue polling — the client path is
+       what sat at "queued" in the browser while this exact wire streamed. */
+    const maxTokens = parseInt($("tokensSelect").value, 10);
+    const args = {
+      image_path: state.uploadPath,
+      temperature,
+      max_tokens: maxTokens,
+      partial_svg: isContinue ? state.raw : "",
+    };
+    let es = null;
+    let gotAnything = false;
+    let lastMsg = performance.now();
+
+    /* A dead stream must never hang the UI: gradio 404s the SSE route when its
+       event store loses the job (e.g. the Space restarted mid-take) and the
+       EventSource fires a transport error. Recovery: re-queue the take from
+       the partial SVG automatically, up to 2 times, then surface a real error. */
+    const recover = () => {
+      if (state.done) return;
+      es.close();
+      if (state.es === es) state.es = null;
+      if (state.resumes < 2) {
+        state.resumes += 1;
+        note("The GPU stream dropped — re-queueing the take automatically…", "warn");
+        setTimeout(() => {
+          if (!state.running) return;
+          setRunning(false);
+          if (state.raw) startTake(true); else startTake(false);
+        }, 1500);
+      } else if (state.raw) {
+        finalize("interrupted");
+      } else {
+        setRunning(false);
+        setChip("idle", "output.svg", "");
+        note("The generation stream dropped twice. Try again — and check the Space is running.", "err");
+      }
+    };
+
+    try {
+      const extraHeaders = await zeroGpuHeaders();
+      const resp = await fetch("/gradio_api/call/v2/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...extraHeaders },
+        body: JSON.stringify(args),
+      });
+      if (!resp.ok) throw new Error(`the server rejected the take (HTTP ${resp.status})`);
+      const eventId = (await resp.json()).event_id;
+      if (!eventId) throw new Error("the server did not return an event id");
+      es = new EventSource(`/gradio_api/call/v2/generate/${encodeURIComponent(eventId)}`);
+      state.es = es;
+      es.addEventListener("generating", (ev) => {
+        gotAnything = true;
+        lastMsg = performance.now();
+        onPayload(ev.data);
+      });
+      es.addEventListener("complete", (ev) => {
+        gotAnything = true;
+        if (!state.done) onPayload(ev.data == null ? JSON.stringify({ done: true }) : ev.data);
+      });
+      /* ev.data present ⇒ the server sent a real generation error payload;
+         ev.data absent ⇒ transport-level error (connection dropped). */
+      es.addEventListener("error", (ev) => {
+        if (state.done) return;
+        if (ev.data) { gotAnything = true; onPayload(ev.data); return; }
+        if (!gotAnything && performance.now() - state.t0 < 10000) return;
+        recover();
+      });
+      /* keep-alive while the take waits in the queue or prefills */
+      es.addEventListener("heartbeat", () => { lastMsg = performance.now(); });
+    } catch (err) {
+      note(`Could not start: ${err.message}`, "err");
+      setRunning(false);
+      setChip("idle", "output.svg", "");
+      return;
+    }
+
+    const onPayload = (rawData) => {
+      lastMsg = performance.now();
+      let payload;
+      try {
+        const arr = JSON.parse(rawData);
+        payload = JSON.parse(Array.isArray(arr) ? arr[0] : arr);
+      } catch { return; }
+      gotAnything = true;
+      if (payload.add) {
+        if (!state.tFirst) state.tFirst = performance.now();
+        // The continuation sometimes restarts the SVG from scratch instead of
+        // resuming. There is no manual gate: follow the fresh attempt — drop
+        // the earlier partial, reset the incremental preview, keep chaining
+        // (bounded by MAX_TAKES). Only a "<svg" among the take's first tokens
+        // counts; a nested <svg> element mid-document must not trip it.
+        if (payload.add.includes("<svg") && state.raw.includes("<svg") && state.takeBytes < 400) {
+          state.restartCount += 1;
+          if (state.restartCount >= 10) {
+            /* The one guard on the unbounded chain: a run where the model
+               restarts from scratch every take produces nothing new, and an
+               uncapped chain would drain the account's GPU quota silently. */
+            es.close(); state.es = null;
+            state.chainBlocked = true;
+            note("The model restarted the SVG from scratch 10 times without resuming — stopped so the loop cannot drain your GPU quota. The partial is kept in the Code pane.", "err");
+            finalize("stop");
+            return;
+          }
+          const abandoned = state.raw.length;
+          state.raw = "";
+          pvReset();
+          note(`The model restarted the SVG from scratch (restart ${state.restartCount}, take ${state.chain + 1}) — following the fresh attempt; the earlier partial (${abandoned.toLocaleString()} bytes) was superseded.`, "warn");
+        }
+        state.raw += payload.add;
+        state.takeBytes += payload.add.length;
+        state.tokens += 1;
+        streamToEditor();   // cheap: text only
+        pvTick();           // cheap: appends only the new elements
+        maybeSnapshot();
+      }
+      if (payload.heartbeat) {
+        setChip("live", `output.svg · take ${state.chain + 1}`, "on GPU…");
+        note("On GPU — prefilling the image. The first SVG strokes follow.", "warn");
+      }
+      if (payload.error) {
+        es.close(); state.es = null;
+        if (state.raw) finalize("interrupted");
+        else {
+          setRunning(false);
+          setChip("idle", "output.svg", "");
+          note(payload.error, "err");
+        }
+        return;
+      }
+      if (payload.done) {
+        es.close(); state.es = null;
+        finalize("stop");
+      }
+    };
+
+    /* Watchdog: once anything streams, 45 s of silence means a dead stream.
+       With nothing at all, give the queue 8 min — a lost take surfaces as an
+       error payload or a transport error long before that. */
+    const watch = setInterval(() => {
+      if (state.es !== es || !state.running || state.done) { clearInterval(watch); return; }
+      if (!gotAnything) {
+        if (performance.now() - state.t0 > 480000) recover();
+        return;
+      }
+      if (performance.now() - lastMsg > 45000) recover();
+    }, 5000);
+  }
+
+  /* ---------- editor: cheap appends while streaming ---------- */
+  let gutterLines = 1, lastHeavy = 0;
+  function streamToEditor() {
+    const ta = $("sourceArea");
+    ta.value = state.raw;               // native copy, O(size) but sub-ms
+    const now = performance.now();
+    if (now - lastHeavy < 1000) return; // layout work at most 1×/s
+    lastHeavy = now;
+    const lines = state.raw.split("\n").length;
+    if (lines > gutterLines) {
+      let s = "";
+      for (let i = gutterLines + 1; i <= lines; i++) s += i + "\n";
+      $("gutter").textContent += s;      // incremental gutter
+      gutterLines = lines;
+    }
+    ta.scrollTop = ta.scrollHeight;
+    $("gutter").scrollTop = ta.scrollTop;
+  }
+
+  function fullEditorSync() {
+    const ta = $("sourceArea");
+    ta.value = state.raw;
+    const lines = state.raw.split("\n").length;
+    if (lines > gutterLines) {
+      let s = "";
+      for (let i = gutterLines + 1; i <= lines; i++) s += i + "\n";
+      $("gutter").textContent += s;
+      gutterLines = lines;
+    } else if (lines < gutterLines) {
+      gutterLines = lines;
+      let s = "";
+      for (let i = 1; i <= lines; i++) s += i + "\n";
+      $("gutter").textContent = s;
+    }
+    ta.scrollTop = ta.scrollHeight;
+    $("gutter").scrollTop = ta.scrollTop;
+  }
+
+  function updateGutter() {
+    const n = Math.max(1, $("sourceArea").value.split("\n").length);
+    gutterLines = n;
+    let s = "";
+    for (let i = 1; i <= n; i++) s += i + "\n";
+    $("gutter").textContent = s;
+  }
+
+  /* live source edits re-render the preview */
+  let editTimer = null;
+  $("sourceArea").addEventListener("input", () => {
+    state.edited = true;
+    updateGutter();
+    setChip("done", "output.svg (edited)", `${new Blob([$("sourceArea").value]).size.toLocaleString()} bytes`);
+    clearTimeout(editTimer);
+    editTimer = setTimeout(renderFromSource, 400);
+  });
+
+  /* the gutter is hidden under soft wrap — no scroll sync needed */
+
+  function renderFromSource() {
+    const svg = extractSvg(currentSource());
+    if (svg) renderFinal(svg);
+    else renderPartialStatic(currentSource());
+  }
+
+  /* ---------- live preview, incremental ---------- */
+  /* Re-parsing the whole (growing) SVG on every chunk is what froze the page
+     on continuation takes — by take 2 the source is hundreds of KB and the
+     per-chunk reparse was O(total). Instead: a SAX-style builder that appends
+     only the elements the model just wrote, maintaining a live element stack.
+     Per-chunk cost is O(new bytes) at any output size. */
+
+  let pvCut = -1, pvHost = null, pvSvg = null, pvParent = null, pvStack = [];
+  const TAG_SRC = "<(\\/)?([a-zA-Z][\\w:-]*)((?:\"[^\"]*\"|'[^']*'|[^\"'>])*)>";
+  const ATTR_SRC = "([:\\w.-]+)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|[^\\s\"'=<>`]+)";
+
+  function decodeEntities(s) {
+    if (s.indexOf("&") === -1) return s;
+    const el = document.createElement("div");
+    el.innerHTML = s;
+    return el.textContent;
+  }
+
+  function setAttrs(el, attrs) {
+    const re = new RegExp(ATTR_SRC, "g");
+    let m;
+    while ((m = re.exec(attrs)) !== null) {
+      const name = m[1];
+      const value = decodeEntities(m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : m[5]));
+      try { el.setAttribute(name, value); } catch { /* invalid name — skip */ }
+    }
+  }
+
+  function pvReset() {
+    pvCut = -1; pvHost = null; pvSvg = null; pvParent = null; pvStack = [];
+    const host = $("svgHost");
+    host.querySelector(".partial-host")?.remove();
+  }
+
+  function pvEnsureRoot() {
+    const raw = state.raw;
+    const start = raw.indexOf("<svg");
+    if (start === -1) return false;
+    const gt = raw.indexOf(">", start);
+    if (gt === -1) return false;
+    const rootSrc = raw.slice(start, gt + 1);
+    pvHost = document.createElement("div");
+    pvHost.className = "partial-host";
+    pvHost.innerHTML = rootSrc + "</svg>";
+    pvSvg = pvHost.firstElementChild;
+    if (!pvSvg || pvSvg.tagName.toLowerCase() !== "svg") { pvHost = null; pvSvg = null; return false; }
+    // display sizing independent of the model's root attributes
+    pvSvg.setAttribute("width", "100%");
+    pvSvg.setAttribute("height", "100%");
+    pvSvg.setAttribute("preserveAspectRatio", pvSvg.getAttribute("preserveAspectRatio") || "xMidYMid meet");
+    $("svgHost").appendChild(pvHost);
+    $("placeholder").style.display = "none";
+    pvParent = pvSvg;
+    pvStack = [];
+    pvCut = gt + 1;
+    return true;
+  }
+
+  function pvTick() {
+    if (!state.raw.includes("<svg")) return;
+    if (extractSvg(state.raw)) return;          // complete — renderFinal takes over
+    if (pvCut === -1 && !pvEnsureRoot()) return;
+    const raw = state.raw;
+    let lastGt = raw.lastIndexOf(">");
+    if (lastGt < pvCut) return;
+
+    const delta = raw.slice(pvCut, lastGt + 1);
+    const re = new RegExp(TAG_SRC, "g");
+    let m, consumed = 0, textFrom = 0;
+    while ((m = re.exec(delta)) !== null) {
+      const isClose = !!m[1];
+      const name = m[2];
+      const attrs = m[3] || "";
+      // text between tags (usually whitespace) — keep real text too
+      const between = delta.slice(textFrom, m.index);
+      if (between.trim()) {
+        pvParent.appendChild(document.createTextNode(decodeEntities(between)));
+      }
+      textFrom = re.lastIndex;
+      if (!isClose) {
+        const el = document.createElementNS(SVG_NS, name);
+        setAttrs(el, attrs);
+        pvParent.appendChild(el);
+        if (/\/\s*$/.test(attrs)) {
+          // self-closing — do not push
+        } else {
+          pvStack.push(pvParent);
+          pvParent = el;
+        }
+      } else {
+        if (pvStack.length) pvParent = pvStack.pop();
+      }
+      consumed = re.lastIndex;
+    }
+    pvCut += consumed;
+  }
+
+  /* one-shot render of a partial (or edited incomplete) source — used rarely */
+  function renderPartialStatic(text) {
+    if (!text || text.indexOf("<svg") === -1) return;
+    const host = $("svgHost");
+    host.querySelector(".partial-host")?.remove();
+    const div = document.createElement("div");
+    div.className = "partial-host";
+    div.innerHTML = text.slice(text.indexOf("<svg"));
+    const svgEl = div.querySelector("svg");
+    if (svgEl) {
+      svgEl.setAttribute("width", "100%");
+      svgEl.setAttribute("height", "100%");
+      host.appendChild(div);
+      $("placeholder").style.display = "none";
+    }
+  }
+
+  function renderFinal(svg) {
+    const host = $("svgHost");
+    host.querySelector(".partial-host")?.remove();
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    let img = host.querySelector("img");
+    if (!img) { img = document.createElement("img"); host.appendChild(img); }
+    img.src = url;
+    $("placeholder").style.display = "none";
+  }
+
+  function finalize(reason) {
+    state.done = true;
+    state.chain += 1;
+    setRunning(false);
+    const svg = extractSvg(state.raw);
+    if (svg) {
+      fullEditorSync();
+      renderFinal(svg);
+      pvReset();
+      setChip("done", "output.svg", `${svg.length.toLocaleString()} bytes · ${state.raw.split("\n").length} lines`);
+      takeFinalSnapshot();
+      buildReplayFrames();
+      note(`SVG complete in ${state.chain} take${state.chain > 1 ? "s" : ""} — the Replay tab now has the drawing timelapse; edit the source in Code.`, "ok");
+    } else {
+      const canAuto = $("autoChain").checked && !state.chainBlocked && state.raw;
+      if (canAuto) {
+        /* No renderPartialStatic on the chaining path: it detaches the live
+           incremental host (pvSvg), so the next take would stream into a
+           detached node and the preview would only move at take boundaries.
+           The incremental host is already current — leave it attached. */
+        setChip("live", `output.svg · take ${state.chain} done`, "chaining next take…");
+        setTimeout(() => { if (!state.running && !state.chainBlocked) startTake(true); }, 300);
+      } else {
+        renderPartialStatic(state.raw);
+        setChip("live", "output.svg · incomplete", `${state.raw.length.toLocaleString()} bytes`);
+        if (state.chainBlocked) {
+          note("Stopped — the partial SVG is kept in the Code pane.", "warn");
+        } else if (!$("autoChain").checked) {
+          note(`Take ${state.chain} ended without a closing </svg>. Auto-continue is off — enable it and run again to continue.`, "warn");
+        } else {
+          note(`Take ${state.chain} ended without a closing </svg> and chaining could not continue — the partial SVG is kept in the Code pane.`, "warn");
+        }
+        buildReplayFrames();
+      }
+      fullEditorSync();
+    }
+  }
+
+  /* ---------- replay: the drawing timelapse ----------
+     Snapshots are serialized straight from the live incremental DOM —
+     always well-formed, unlike raw half-written SVG text — every ~0.9 s of
+     generation, rasterized to 640² JPEG in the background as they arrive,
+     thinned to 240 max, then played back at 12 fps with WebM export. */
+
+  let snapQueue = Promise.resolve();
+  const replayImgCache = new Map();
+  let drawnIdx = -1;
+
+  function maybeSnapshot() {
+    const now = performance.now();
+    if (now - lastSnap < 900 || !pvSvg) return;
+    lastSnap = now;
+    let svgText;
+    try { svgText = new XMLSerializer().serializeToString(pvSvg); } catch { return; }
+    if (!svgText || svgText === lastSnapSvg) return;
+    lastSnapSvg = svgText;
+    const fr = { svg: svgText, dataUrl: null, busy: false };
+    replayFrames.push(fr);
+    if (replayFrames.length > 240) {
+      const step = Math.ceil(replayFrames.length / 240);
+      replayFrames = replayFrames.filter((f, k) => k % step === 0);
+      replayReady = false;
+    }
+    snapQueue = snapQueue.then(() => rasterizeFrame(fr)).catch(() => {});
+  }
+
+  function takeFinalSnapshot() {
+    const svg = extractSvg(state.raw);
+    if (!svg) return;
+    const fr = { svg, dataUrl: null, busy: false };
+    replayFrames.push(fr);
+    snapQueue = snapQueue.then(() => rasterizeFrame(fr)).catch(() => {});
+  }
+
+  const rasterCanvas = (() => {
+    let off = null;
+    return () => {
+      if (!off) { off = document.createElement("canvas"); off.width = 640; off.height = 640; }
+      return off;
+    };
+  })();
+
+  function paintContain(ctx, img, w, h) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    const sw = img.naturalWidth || 2048, sh = img.naturalHeight || 2048;
+    const s = Math.min(w / sw, h / sh);
+    ctx.drawImage(img, (w - sw * s) / 2, (h - sh * s) / 2, sw * s, sh * s);
+  }
+
+  function rasterizeFrame(fr) {
+    if (!fr || fr.dataUrl || fr.busy) return Promise.resolve();
+    fr.busy = true;
+    return new Promise((resolve) => {
+      const blob = new Blob([fr.svg], { type: "image/svg+xml" });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      const done = (ok) => {
+        if (ok) {
+          try {
+            paintContain(rasterCanvas().getContext("2d"), img, 640, 640);
+            fr.dataUrl = rasterCanvas().toDataURL("image/jpeg", 0.85);
+          } catch { fr.dataUrl = ""; }
+        } else {
+          fr.dataUrl = "";
+        }
+        URL.revokeObjectURL(url);
+        fr.busy = false;
+        resolve();
+      };
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      img.src = url;
+    });
+  }
+
+  function drawReplayFrame(i) {
+    if (i === drawnIdx) return;   // no repaint for the same frame — keeps the
+    drawnIdx = i;                 // canvas steady and the WebM free of white flashes
+    const cv = $("replayCanvas"), ctx = cv.getContext("2d");
+    const fr = replayFrames[i];
+    if (!fr || !fr.dataUrl) return;
+    let img = replayImgCache.get(i);
+    const show = () => {
+      paintContain(ctx, img, cv.width, cv.height);
+      if (recorder && recorder.state === "recording") drawExportFrame(i, img);
+    };
+    if (!img) {
+      img = new Image();
+      img.onload = () => { if (drawnIdx === i) show(); };
+      img.onerror = () => { replayImgCache.delete(i); };
+      img.src = fr.dataUrl;
+      replayImgCache.set(i, img);
+    } else if (img.complete && img.naturalWidth) {
+      show();
+    }
+    $("frameInfo").textContent = `frame ${i + 1} / ${replayFrames.length}`;
+    updateReplayCode(fr.svg);
+    positionCursor(fr.svg);
+  }
+
+  /* ---------- WebM export composite: drawing + code, side by side ----------
+     The on-screen replay shows only the drawing; the exported video is
+     rendered on an offscreen canvas that the recorder captures: drawing on
+     the left (with the pen cursor), the SVG source bottom-anchored on the
+     right — the same scroll position as the live code pane. */
+  function exportCanvas() {
+    if (!exportCv) { exportCv = document.createElement("canvas"); exportCv.width = 1600; exportCv.height = 1000; }
+    return exportCv;
+  }
+
+  function drawExportFrame(i, img) {
+    const cv = exportCanvas(), ctx = cv.getContext("2d");
+    const fr = replayFrames[i] || null;
+    const panelW = 820;
+    ctx.fillStyle = "#081029"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, panelW, cv.height);
+    if (img && img.complete && img.naturalWidth) {
+      const s = Math.min((panelW - 48) / img.naturalWidth, (cv.height - 48) / img.naturalHeight);
+      ctx.drawImage(img, (panelW - img.naturalWidth * s) / 2, (cv.height - img.naturalHeight * s) / 2,
+                    img.naturalWidth * s, img.naturalHeight * s);
+    }
+    if (lastCursorPt) {
+      const x = lastCursorPt.x * (panelW / lastCursorPt.w);
+      const y = lastCursorPt.y * (cv.height / lastCursorPt.h);
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo(x, y - 26); ctx.lineTo(x + 19, y - 18); ctx.closePath();
+      ctx.fillStyle = "#0a1128"; ctx.fill();
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+    ctx.fillStyle = "#081029"; ctx.fillRect(panelW, 0, cv.width - panelW, cv.height);
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.beginPath(); ctx.moveTo(panelW + 0.5, 0); ctx.lineTo(panelW + 0.5, cv.height); ctx.stroke();
+    ctx.fillStyle = "#4c5f96";
+    ctx.font = "600 15px Archivo, sans-serif";
+    ctx.fillText("SVG CODE", panelW + 28, 40);
+    ctx.font = "15px 'SF Mono', Menlo, Consolas, monospace";
+    const lineH = 21, padX = panelW + 28, maxChars = 82;
+    const maxLines = Math.floor((cv.height - 64) / lineH);
+    const rows = [];
+    if (fr) {
+      for (const rawLine of fr.svg.split("\n")) {
+        if (!rawLine.length) { rows.push(""); continue; }
+        for (let k = 0; k < rawLine.length; k += maxChars) rows.push(rawLine.slice(k, k + maxChars));
+      }
+    }
+    const start = Math.max(0, rows.length - maxLines);
+    for (let r = 0; r < Math.min(rows.length, maxLines); r++) {
+      const row = rows[start + r];
+      ctx.fillStyle = row.startsWith("</") ? "#f472b6" : "#dbe6ff";
+      ctx.fillText(row, padX, 64 + r * lineH);
+    }
+  }
+
+  /* ---------- replay side panels: highlighted code + drawing cursor ---------- */
+  function highlightSvg(text) {
+    const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const re = /(<\/?)|([\w-:]+)=("[^"&]*)|(<)/g;
+    let out = "", last = 0, m;
+    while ((m = re.exec(text))) {
+      out += esc(text.slice(last, m.index));
+      if (m[1] !== undefined) out += `<span style="color:#f472b6">${esc(m[1])}</span>`;
+      else out += `<span style="color:#7dd3fc">${esc(m[2])}</span>=<span style="color:#fbbf24">${esc(m[3])}</span>`;
+      last = re.lastIndex;
+    }
+    return out + esc(text.slice(last));
+  }
+
+  function updateReplayCode(text) {
+    const el = $("replayCode");
+    el.innerHTML = highlightSvg(text);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function positionCursor(svgText) {
+    lastCursorPt = null;
+    const cur = $("svgCursor"), cvs = $("replayCanvas");
+    try {
+      const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+      const root = doc.documentElement;
+      if (!root || root.getElementsByTagName("parsererror").length) { cur.hidden = true; return; }
+      const vb = (root.getAttribute("viewBox") || "0 0 1024 1024").trim().split(/[\s,]+/).map(Number);
+      let pt = null;
+      const els = root.querySelectorAll("[d],[cx],[cy],[x1],[y1],[x],[y]");
+      for (let k = els.length - 1; k >= 0; k--) {
+        const el = els[k];
+        const d = el.getAttribute("d");
+        if (d) {
+          const nums = (d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi) || []).map(Number);
+          if (nums.length >= 2) { pt = [nums[nums.length - 2], nums[nums.length - 1]]; break; }
+        }
+        const px = el.getAttribute("cx") ?? el.getAttribute("x") ?? el.getAttribute("x1");
+        const py = el.getAttribute("cy") ?? el.getAttribute("y") ?? el.getAttribute("y1");
+        if (px != null && py != null) { pt = [Number(px), Number(py)]; break; }
+      }
+      if (!pt) { cur.hidden = true; return; }
+      const rect = cvs.getBoundingClientRect();
+      cur.style.left = (pt[0] * (rect.width / (vb[2] || 1024))) + "px";
+      cur.style.top = (pt[1] * (rect.height / (vb[3] || 1024))) + "px";
+      cur.hidden = false;
+      lastCursorPt = { x: pt[0], y: pt[1], w: vb[2] || 1024, h: vb[3] || 1024 };
+    } catch { cur.hidden = true; }
+  }
+
+  async function buildReplayFrames() {
+    if (!replayFrames.length) return;
+    replayReady = false;
+    $("replayEmpty").style.display = "none";
+    $("replayStrip").hidden = false;
+    $("replayBar").hidden = false;
+    for (let i = 0; i < replayFrames.length; i++) {
+      const fr = replayFrames[i];
+      if (fr.dataUrl !== null) continue;
+      $("frameInfo").textContent = `stitching ${i + 1} / ${replayFrames.length}`;
+      await rasterizeFrame(fr);
+      if (fr.dataUrl === "") {
+        // second chance via data URI for frames whose blob URL failed
+        try {
+          const img = new Image();
+          await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(fr.svg); });
+          paintContain(rasterCanvas().getContext("2d"), img, 640, 640);
+          fr.dataUrl = rasterCanvas().toDataURL("image/jpeg", 0.85);
+        } catch { fr.dataUrl = ""; }
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    replayReady = true;
+    drawnIdx = -1;
+    frameIdx = 0;
+    drawReplayFrame(0);
+    /* autostart: no click needed — the timelapse loops until paused */
+    playing = true;
+    $("playBtn").textContent = "❚❚ Pause";
+    if (!replayFrames.some((f) => f.dataUrl)) {
+      $("frameInfo").textContent = "no frames could be rasterized";
+    }
+  }
+
+  function replayLoop(ts) {
+    if (playing && replayReady && replayFrames.length) {
+      if (!lastTick) lastTick = ts;
+      const speed = parseFloat($("speedSelect").value) || 1;
+      frameIdx = Math.min(replayFrames.length - 1, frameIdx + ((ts - lastTick) / 1000) * PLAY_FPS * speed);
+      drawReplayFrame(Math.floor(frameIdx));
+      if (frameIdx >= replayFrames.length - 1) {
+        if (recorder && recorder.state === "recording") {
+          /* an export is exactly one pass — stop so the WebM ends cleanly */
+          playing = false;
+          $("playBtn").textContent = "▶ Replay";
+          recorder.stop();
+        } else {
+          frameIdx = 0;   // loop back and keep drawing
+        }
+      }
+    }
+    lastTick = ts;
+    requestAnimationFrame(replayLoop);
+  }
+  requestAnimationFrame(replayLoop);
+
+  $("playBtn").addEventListener("click", () => {
+    if (!replayReady || !replayFrames.length) return;
+    if (playing) {
+      playing = false;
+      $("playBtn").textContent = "▶ Play";
+    } else {
+      if (frameIdx >= replayFrames.length - 1) frameIdx = 0;
+      playing = true;
+      $("playBtn").textContent = "❚❚ Pause";
+    }
+  });
+
+  $("exportBtn").addEventListener("click", async () => {
+    if (!replayReady || !replayFrames.length) return;
+    const cv = $("replayCanvas");
+    // paint frame 0 for real before the recorder starts — otherwise the
+    // stream opens on the blank white fill and the video leads with white
+    drawnIdx = -1;
+    drawReplayFrame(0);
+    const first = replayImgCache.get(0);
+    if (first && !first.complete) {
+      await new Promise((res) => { first.onload = res; first.onerror = res; setTimeout(res, 2000); });
+      drawnIdx = -1;
+      drawReplayFrame(0);
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const stream = exportCanvas().captureStream(30);
+    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm";
+    recorder = new MediaRecorder(stream, { mimeType: mime });
+    const chunks = [];
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: "video/webm" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "unlimited-svg-replay.webm"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast("Replay exported as WebM");
+    };
+    drawnIdx = -1;
+    drawReplayFrame(0);
+    drawExportFrame(0, replayImgCache.get(0));
+    frameIdx = 0;
+    playing = true;
+    recorder.start(200);
+    toast("Recording the replay… it downloads when it finishes");
+  });
+
+  function partialSvgText(text) {
+    if (!text) return null;
+    const i = text.indexOf("<svg");
+    if (i === -1) return null;
+    if (text.indexOf("</svg>") !== -1) return null;
+    return text.slice(i);
+  }
+
+  function extractSvg(text) {
+    if (!text) return null;
+    const start = text.indexOf("<svg");
+    if (start === -1) return null;
+    const end = text.lastIndexOf("</svg>");
+    if (end === -1) return null;
+    return text.slice(start, end + 6);
+  }
+})();
+
+// ZeroGPU auth handshake (gradio issue #13209, fix per gary149's gist and
+// victor/z-image-studio commit 23c9373): @gradio/client does this in its Svelte
+// frontend — a custom frontend must do it itself, or every request is billed
+// against the IP fallback quota (2 min/day) even for logged-in PRO users.
+// Step 1: announce to the HF parent iframe that this frame supports ZeroGPU
+// headers (js/spa Index.svelte's message). Step 2: fetch the authenticated
+// x-ip-token over a MessageChannel (@gradio/client's "zerogpu-headers"
+// exchange) and attach it to the generate POST.
+const ZERO_MSG = "supports-zerogpu-headers";
+const ZERO_ORIGIN = (() => {
+  const h = window.location.hostname;
+  if (h.includes(".dev.")) return `https://moon-${h.split(".")[1]}.dev.spaces.huggingface.tech`;
+  if (h.endsWith(".hf.space")) return "https://huggingface.co";
+  return null;
+})();
+window.addEventListener("message", (e) => {
+  if (e.data === ZERO_MSG) window.supports_zerogpu_headers = true;
+});
+if (ZERO_ORIGIN && window.parent !== window) {
+  try { window.parent.postMessage(ZERO_MSG, ZERO_ORIGIN); } catch {}
+}
+async function zeroGpuHeaders() {
+  if (!window.supports_zerogpu_headers || !ZERO_ORIGIN || window.parent === window) return {};
+  return new Promise((resolve) => {
+    try {
+      const ch = new MessageChannel();
+      const timer = setTimeout(() => { try { ch.port1.close(); } catch {} resolve({}); }, 2000);
+      ch.port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        try { ch.port1.close(); } catch {}
+        resolve(data && typeof data === "object" ? data : {});
+      };
+      window.parent.postMessage("zerogpu-headers", ZERO_ORIGIN, [ch.port2]);
+    } catch { resolve({}); }
+  });
+}
+
+</script>
+</body>
+</html>

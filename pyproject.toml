@@ -1,0 +1,32 @@
+[project]
+name = "unlimited-svg-local"
+version = "0.1.0"
+description = "Local implementation of akhaliq/Unlimited-SVG-ZeroGPU running baidu/Unlimited-SVG"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch",
+    "torchvision",
+    "transformers==4.46.3",
+    "tokenizers==0.20.3",
+    "safetensors==0.8.0",
+    "huggingface-hub==0.36.0",
+    "accelerate==1.16.0",
+    "bitsandbytes>=0.45.0",
+    "einops==0.8.2",
+    "addict==2.4.0",
+    "easydict==1.14",
+    "matplotlib",
+    "requests==2.34.2",
+    "gradio==6.13.0",
+    "hf-transfer>=0.1.9",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+torchvision = { index = "pytorch-cu130" }
